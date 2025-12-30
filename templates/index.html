@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Timezone Converter</title>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        .timezone-container {
+            position: relative;
+        }
+
+        .autocomplete-list {
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            background: white;
+            border: 1px solid #ddd;
+            border-top: none;
+            max-height: 300px;
+            overflow-y: auto;
+            display: none;
+            z-index: 1000;
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        .autocomplete-list.show {
+            display: block;
+        }
+
+        .autocomplete-list li {
+            padding: 10px 15px;
+            cursor: pointer;
+        }
+
+        .autocomplete-list li:hover {
+            background-color: #f5f5f5;
+        }
+
+        .input-group {
+            margin-bottom: 10px;
+        }
+
+        .time-input-group {
+            display: flex;
+            gap: 5px;
+            margin-bottom: 10px;
+            align-items: center;
+        }
+
+        .time-input-group input {
+            flex: 1;
+        }
+
+        .time-input-group button {
+            flex-shrink: 0;
+        }
+
+        .timezone-input-group {
+            display: flex;
+            gap: 5px;
+            margin-bottom: 10px;
+            align-items: center;
+        }
+
+        .timezone-input-group .timezone-container {
+            flex: 1;
+        }
+
+        .timezone-input-group button {
+            flex-shrink: 0;
+        }
+
+        .results-section {
+            margin-top: 30px;
+            display: none;
+        }
+
+        .results-section.show {
+            display: block;
+        }
+
+        .alert-message {
+            margin-bottom: 20px;
+            display: none;
+        }
+
+        .alert-message.show {
+            display: block;
+        }
+
+        .container {
+            max-width: 900px;
+        }
+
+        body {
+            padding: 20px 0;
+        }
+
+        h1 {
+            margin-bottom: 30px;
+            text-align: center;
+        }
+
+        .section-title {
+            font-weight: bold;
+            margin-top: 20px;
+            margin-bottom: 15px;
+        }
+
+        .input-label {
+            font-size: 0.9rem;
+            color: #6c757d;
+            margin-bottom: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Timezone Converter</h1>
+
+        <!-- Alert Message -->
+        <div id="alertMessage" class="alert-message alert alert-danger" role="alert">
+            <span id="alertText"></span>
+        </div>
+
+        <!-- Form -->
+        <form id="converterForm">
+            <!-- Base Timezone -->
+            <div class="mb-4">
+                <label class="form-label section-title">Base Timezone</label>
+                <div class="timezone-container">
+                    <input
+                        type="text"
+                        id="baseTimezone"
+                        class="form-control timezone-input"
+                        placeholder="Select or enter timezone/city"
+                        autocomplete="off"
+                    >
+                    <ul class="autocomplete-list" id="baseTimezoneList"></ul>
+                </div>
+            </div>
+
+            <!-- Times Section -->
+            <div class="mb-4">
+                <label class="form-label section-title">Times to Convert</label>
+                <div id="timesContainer"></div>
+                <button type="button" class="btn btn-outline-secondary" id="addTimeBtn">
+                    Add a time
+                </button>
+            </div>
+
+            <!-- Target Timezones Section -->
+            <div class="mb-4">
+                <label class="form-label section-title">Target Timezones</label>
+                <div id="timezonesContainer"></div>
+                <button type="button" class="btn btn-outline-secondary" id="addTimezoneBtn">
+                    Add a timezone
+                </button>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="mb-4">
+                <button type="submit" class="btn btn-primary">Convert</button>
+                <button type="button" class="btn btn-secondary" id="clearBtn">Clear</button>
+            </div>
+        </form>
+
+        <!-- Results Section -->
+        <div class="results-section" id="resultsSection">
+            <h2>Conversion Results</h2>
+            <table class="table table-striped table-bordered" id="resultsTable">
+                <thead>
+                    <tr id="resultsHeader"></tr>
+                </thead>
+                <tbody id="resultsBody"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // ====================================================================
+        // Global State
+        // ====================================================================
+        const state = {
+            timezones: {{ timezones | tojson }},
+            timeCount: 1,
+            timezoneCount: 1
+        };
+
+        // ====================================================================
+        // Initialization
+        // ====================================================================
+
+        document.addEventListener('DOMContentLoaded', function() {
+            // Set default base timezone to browser timezone
+            const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            document.getElementById('baseTimezone').value = browserTz;
+
+            // Set current time as default for first time input
+            const now = new Date();
+            const dateStr = now.toISOString().split('T')[0];
+            const timeStr = String(now.getHours()).padStart(2, '0') + ':' + 
+                           String(now.getMinutes()).padStart(2, '0');
+
+            addTimeInput(dateStr, timeStr);
+            addTimezoneInput('', '');
+
+            // Event listeners
+            document.getElementById('addTimeBtn').addEventListener('click', addTimeClick);
+            document.getElementById('addTimezoneBtn').addEventListener('click', addTimezoneClick);
+            document.getElementById('clearBtn').addEventListener('click', clearForm);
+            document.getElementById('converterForm').addEventListener('submit', handleConvert);
+
+            // Base timezone autocomplete
+            setupTimezoneAutocomplete('baseTimezone', 'baseTimezoneList');
+        });
+
+        // ====================================================================
+        // Timezone Autocomplete
+        // ====================================================================
+
+        function setupTimezoneAutocomplete(inputId, listId) {
+            const input = document.getElementById(inputId);
+            const list = document.getElementById(listId);
+
+            input.addEventListener('focus', function() {
+                updateAutocompleteList(input, list);
+            });
+
+            input.addEventListener('input', function() {
+                updateAutocompleteList(input, list);
+            });
+
+            input.addEventListener('blur', function() {
+                setTimeout(() => {
+                    list.classList.remove('show');
+                }, 200);
+            });
+        }
+
+        function updateAutocompleteList(input, list) {
+            const value = input.value.toLowerCase().trim();
+            list.innerHTML = '';
+
+            if (!value) {
+                list.classList.remove('show');
+                return;
+            }
+
+            const filtered = state.timezones.filter(tz =>
+                tz.toLowerCase().includes(value)
+            );
+
+            if (filtered.length === 0) {
+                list.classList.remove('show');
+                return;
+            }
+
+            filtered.slice(0, 20).forEach(tz => {
+                const li = document.createElement('li');
+                li.textContent = tz;
+                li.addEventListener('click', function() {
+                    input.value = tz;
+                    list.classList.remove('show');
+                    input.blur();
+                });
+                list.appendChild(li);
+            });
+
+            list.classList.add('show');
+        }
+
+        // ====================================================================
+        // Dynamic Input Management
+        // ====================================================================
+
+        function addTimeClick() {
+            addTimeInput('', '');
+        }
+
+        function addTimeInput(dateStr = '', timeStr = '') {
+            const container = document.getElementById('timesContainer');
+            const timeId = `time${state.timeCount}`;
+            const dateInputId = `${timeId}-date`;
+            const timeInputId = `${timeId}-time`;
+
+            const div = document.createElement('div');
+            div.className = 'time-input-group';
+            div.id = timeId;
+
+            const dateInput = document.createElement('input');
+            dateInput.type = 'date';
+            dateInput.id = dateInputId;
+            dateInput.className = 'form-control';
+            dateInput.value = dateStr;
+
+            const timeInput = document.createElement('input');
+            timeInput.type = 'time';
+            timeInput.id = timeInputId;
+            timeInput.className = 'form-control';
+            timeInput.value = timeStr;
+
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'btn btn-danger btn-sm';
+            removeBtn.textContent = '−';
+            removeBtn.addEventListener('click', function() {
+                div.remove();
+            });
+
+            div.appendChild(dateInput);
+            div.appendChild(timeInput);
+            div.appendChild(removeBtn);
+            container.appendChild(div);
+
+            state.timeCount++;
+        }
+
+        function addTimezoneClick() {
+            addTimezoneInput('', '');
+        }
+
+        function addTimezoneInput(tzStr = '', elemId = '') {
+            const container = document.getElementById('timezonesContainer');
+            const tzId = elemId || `timezone${state.timezoneCount}`;
+            const tzInputId = `${tzId}-input`;
+
+            const div = document.createElement('div');
+            div.className = 'timezone-input-group';
+            div.id = tzId;
+
+            const tzContainer = document.createElement('div');
+            tzContainer.className = 'timezone-container';
+
+            const tzInput = document.createElement('input');
+            tzInput.type = 'text';
+            tzInput.id = tzInputId;
+            tzInput.className = 'form-control timezone-input';
+            tzInput.placeholder = 'Select or enter timezone/city';
+            tzInput.value = tzStr;
+            tzInput.autocomplete = 'off';
+
+            const tzList = document.createElement('ul');
+            tzList.className = 'autocomplete-list';
+            tzList.id = `${tzId}-list`;
+
+            tzContainer.appendChild(tzInput);
+            tzContainer.appendChild(tzList);
+
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'btn btn-danger btn-sm';
+            removeBtn.textContent = '−';
+            removeBtn.addEventListener('click', function() {
+                div.remove();
+            });
+
+            div.appendChild(tzContainer);
+            div.appendChild(removeBtn);
+            container.appendChild(div);
+
+            // Setup autocomplete for this timezone input
+            setupTimezoneAutocomplete(tzInputId, `${tzId}-list`);
+
+            state.timezoneCount++;
+        }
+
+        // ====================================================================
+        // Form Actions
+        // ====================================================================
+
+        function clearForm(e) {
+            e.preventDefault();
+
+            // Reset times container
+            const timesContainer = document.getElementById('timesContainer');
+            timesContainer.innerHTML = '';
+            state.timeCount = 1;
+
+            // Reset timezones container
+            const timezonesContainer = document.getElementById('timezonesContainer');
+            timezonesContainer.innerHTML = '';
+            state.timezoneCount = 1;
+
+            // Reset base timezone to browser timezone
+            const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            document.getElementById('baseTimezone').value = browserTz;
+
+            // Set current time as default
+            const now = new Date();
+            const dateStr = now.toISOString().split('T')[0];
+            const timeStr = String(now.getHours()).padStart(2, '0') + ':' + 
+                           String(now.getMinutes()).padStart(2, '0');
+
+            addTimeInput(dateStr, timeStr);
+            addTimezoneInput('', '');
+
+            // Hide results
+            document.getElementById('resultsSection').classList.remove('show');
+            hideAlert();
+        }
+
+        async function handleConvert(e) {
+            e.preventDefault();
+            hideAlert();
+
+            // Collect form data
+            const baseTimezone = document.getElementById('baseTimezone').value.trim();
+
+            const times = [];
+            document.querySelectorAll('#timesContainer .time-input-group').forEach(div => {
+                const dateInput = div.querySelector('input[type="date"]');
+                const timeInput = div.querySelector('input[type="time"]');
+                if (dateInput.value && timeInput.value) {
+                    times.push({
+                        date: dateInput.value,
+                        time: timeInput.value
+                    });
+                }
+            });
+
+            const targetTimezones = [];
+            document.querySelectorAll('#timezonesContainer .timezone-input-group').forEach(div => {
+                const tzInput = div.querySelector('input[type="text"]');
+                if (tzInput.value.trim()) {
+                    targetTimezones.push(tzInput.value.trim());
+                }
+            });
+
+            // Validate
+            if (!baseTimezone) {
+                showAlert('Base timezone is required.');
+                return;
+            }
+
+            if (times.length === 0) {
+                showAlert('At least one time is required.');
+                return;
+            }
+
+            if (targetTimezones.length === 0) {
+                showAlert('At least one target timezone is required.');
+                return;
+            }
+
+            // Send request
+            try {
+                const response = await fetch('/convert', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        base_tz: baseTimezone,
+                        times: times,
+                        target_tzs: targetTimezones
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const result = await response.json();
+
+                if (!result.success) {
+                    showAlert(result.error || 'Conversion failed.');
+                    return;
+                }
+
+                // Display results
+                displayResults(result);
+            } catch (error) {
+                console.error('Error:', error);
+                showAlert('An error occurred during conversion. Check the console for details.');
+            }
+        }
+
+        // ====================================================================
+        // Results Display
+        // ====================================================================
+
+        function displayResults(result) {
+            const headerRow = document.getElementById('resultsHeader');
+            const bodyTable = document.getElementById('resultsBody');
+            headerRow.innerHTML = '';
+            bodyTable.innerHTML = '';
+
+            // Build header
+            const headerCell = document.createElement('th');
+            headerCell.textContent = result.base_tz;
+            headerRow.appendChild(headerCell);
+
+            result.target_tzs.forEach(tz => {
+                const th = document.createElement('th');
+                th.textContent = tz.name;
+                headerRow.appendChild(th);
+            });
+
+            // Build body
+            result.rows.forEach(row => {
+                const tr = document.createElement('tr');
+
+                const baseTd = document.createElement('td');
+                baseTd.textContent = row.base_time;
+                tr.appendChild(baseTd);
+
+                result.target_tzs.forEach(tz => {
+                    const td = document.createElement('td');
+                    td.textContent = row[tz.name];
+                    tr.appendChild(td);
+                });
+
+                bodyTable.appendChild(tr);
+            });
+
+            // Show results section
+            document.getElementById('resultsSection').classList.add('show');
+        }
+
+        // ====================================================================
+        // Alert Messages
+        // ====================================================================
+
+        function showAlert(message) {
+            const alertDiv = document.getElementById('alertMessage');
+            const alertText = document.getElementById('alertText');
+            alertText.textContent = message;
+            alertDiv.classList.add('show');
+        }
+
+        function hideAlert() {
+            const alertDiv = document.getElementById('alertMessage');
+            alertDiv.classList.remove('show');
+        }
+    </script>
+</body>
+</html>
