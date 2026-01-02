@@ -57,7 +57,10 @@ def lookup_city_timezone(city_name):
             'format': 'json',
             'limit': 1
         }
-        osm_response = requests.get(osm_url, params=osm_params, timeout=5)
+        osm_headers = {
+            'User-Agent': 'Timezone-convert'
+        }
+        osm_response = requests.get(osm_url, params=osm_params, headers=osm_headers, timeout=5)
         osm_response.raise_for_status()
         
         osm_data = osm_response.json()
@@ -79,8 +82,8 @@ def lookup_city_timezone(city_name):
         geonames_response.raise_for_status()
         
         geonames_data = geonames_response.json()
-        if 'timezone' in geonames_data:
-            return geonames_data['timezone']
+        if 'timezoneId' in geonames_data:
+            return geonames_data['timezoneId']
         
         return None
     
@@ -158,29 +161,36 @@ def convert_times(base_tz_str, times_data, target_tzs_input):
         result['success'] = False
         return result
     
-    # Resolve target timezones
+    # Resolve target timezones (store timezone names, not objects)
+    target_tz_objects = []  # Keep timezone objects separately for conversion
+    
     for tz_input in target_tzs_input:
         if not tz_input or not tz_input.strip():
             continue
         
         tz_obj = None
+        tz_name = None
         tz_display = tz_input
         
         if tz_input in pytz.all_timezones:
             tz_obj = pytz.timezone(tz_input)
+            tz_name = tz_input
         else:
             # Try to look it up as a city
             resolved_tz = lookup_city_timezone(tz_input)
             if resolved_tz:
                 tz_obj = pytz.timezone(resolved_tz)
+                tz_name = resolved_tz
             else:
                 # Invalid city - still add it but mark timezone as None
                 tz_obj = None
+                tz_name = None
         
         result['target_tzs'].append({
             'name': tz_display,
-            'timezone': tz_obj
+            'timezone': tz_name
         })
+        target_tz_objects.append(tz_obj)
     
     if not result['target_tzs']:
         result['error'] = "At least one target timezone is required"
@@ -211,12 +221,13 @@ def convert_times(base_tz_str, times_data, target_tzs_input):
             'base_time': dt_base.strftime('%H:%M')
         }
         
-        for tz_info in result['target_tzs']:
-            if tz_info['timezone'] is None:
+        for idx, tz_info in enumerate(result['target_tzs']):
+            tz_obj = target_tz_objects[idx]
+            if tz_obj is None:
                 # Invalid city
                 row[tz_info['name']] = "Unknown location"
             else:
-                dt_target = dt_base.astimezone(tz_info['timezone'])
+                dt_target = dt_base.astimezone(tz_obj)
                 row[tz_info['name']] = dt_target.strftime('%H:%M')
         
         result['rows'].append(row)
@@ -247,6 +258,9 @@ def convert():
     try:
         data = request.get_json()
         
+        if data is None:
+            raise ValueError("Request body is not valid JSON")
+        
         base_tz = data.get('base_tz', '').strip()
         times_data = data.get('times', [])
         target_tzs = [tz.strip() for tz in data.get('target_tzs', []) if tz.strip()]
@@ -257,9 +271,13 @@ def convert():
         return jsonify(result)
     
     except Exception as e:
+        error_msg = f"Server error: {str(e)}"
+        print(f"ERROR in /convert: {error_msg}")
+        import traceback
+        traceback.print_exc()
         return jsonify({
             'success': False,
-            'error': f"Server error: {str(e)}"
+            'error': error_msg
         }), 500
 
 
